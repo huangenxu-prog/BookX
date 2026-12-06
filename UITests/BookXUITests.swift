@@ -21,17 +21,15 @@ final class BookXUITests: XCTestCase {
         add(attachment)
     }
     private func closeReader(_ app: XCUIApplication) {
-        let backButtons = app.buttons.matching(identifier: "返回")
-        XCTAssertTrue(backButtons.firstMatch.waitForExistence(timeout: 10))
-        let back = backButtons.allElementsBoundByIndex.first(where: { $0.isHittable })
-            ?? backButtons.firstMatch
-        XCTAssertTrue(back.isHittable, "Reader must expose a visible back button")
+        let back = app.buttons["返回"]
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: back)
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 10), .completed)
         let statusBar = app.statusBars.firstMatch
         if statusBar.exists {
             XCTAssertGreaterThanOrEqual(back.frame.minY, statusBar.frame.maxY,
                                         "Reader controls must not overlap the system status bar")
         }
-        back.tap()
+        app.buttons["返回"].tap()
         // The reader is a full-screen presentation. Wait for its dismissal
         // before interacting with the underlying shelf tab; otherwise the
         // tap can be consumed by the departing modal.
