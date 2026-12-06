@@ -98,11 +98,11 @@ struct CurlPageView: UIViewControllerRepresentable {
             AnyView(
                 VStack(spacing: 0) {
                     parent.header
-                        // UIPageViewController can display a newly turned sheet
-                        // before SwiftUI's currentPage binding catches up.
-                        // Never hide its navigation controls based on that
-                        // temporarily stale value; UIKit already keeps the
-                        // off-screen hosting views outside the hit-test area.
+                        // UIPageViewController retains adjacent pages. Their
+                        // off-screen headers must not expose duplicate "返回"
+                        // buttons to accessibility or UI automation.
+                        .accessibilityHidden(index != parent.currentPage)
+                        .allowsHitTesting(index == parent.currentPage)
                         .padding(.top, parent.topInset)
                         .frame(height: CurlPageView.headerHeight + parent.topInset)
                     Group {
