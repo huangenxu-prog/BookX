@@ -658,11 +658,15 @@ struct RootView: View {
     private var importingView: some View {
         libraryDialogs
             .tint(BookXStyle.purple)
-            .fileImporter(isPresented: $importer, allowedContentTypes: importTypes,
-                          allowsMultipleSelection: true) { result in
-                switch result {
-                case .success(let urls): Task { await library.importFiles(urls) }
-                case .failure(let error): library.importError = error.localizedDescription
+            .sheet(isPresented: $importer) {
+                BookImportPicker(types: importTypes) { result in
+                    importer = false
+                    switch result {
+                    case .success(let urls):
+                        Task { await library.importFiles(urls) }
+                    case .failure(let error):
+                        library.importError = error.localizedDescription
+                    }
                 }
             }
             .overlay {
@@ -1023,6 +1027,38 @@ struct SettingsView: View {
                 Button("完成") { library.save(); dismiss() }.tint(accent)
             } }
             .onDisappear { library.save() }
+        }
+    }
+}
+
+
+/// Import-as-copy: the document provider supplies local copies, not
+/// security-scoped URLs pointing at external provider storage.
+private struct BookImportPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let completion: (Result<[URL], Error>) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let completion: (Result<[URL], Error>) -> Void
+        init(completion: @escaping (Result<[URL], Error>) -> Void) {
+            self.completion = completion
+        }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            completion(.success(urls))
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            // The sheet dismisses without modifying the existing library.
         }
     }
 }
