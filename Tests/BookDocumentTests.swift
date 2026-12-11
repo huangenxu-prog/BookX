@@ -22,8 +22,8 @@ final class BookDocumentTests: XCTestCase {
         let second = try XCTUnwrap(book.text.range(of: "第二章"))
         XCTAssertLessThan(first.lowerBound, second.lowerBound)
         XCTAssertEqual(book.chapters.count, 2)
-        XCTAssertEqual(book.chapters[1].offset, book.text.distance(from: book.text.startIndex, to: second.lowerBound))
-        let chapterStart = book.text.index(book.text.startIndex, offsetBy: book.chapters[1].offset)
+        XCTAssertEqual(book.chapters[1].offset, second.lowerBound.utf16Offset(in: book.text))
+        let chapterStart = String.Index(utf16Offset: book.chapters[1].offset, in: book.text)
         XCTAssertTrue(book.text[chapterStart...].hasPrefix("第二章"))
     }
     func testEPUBTypographyDoesNotRequireExternalDTD() throws {
@@ -32,6 +32,25 @@ final class BookDocumentTests: XCTestCase {
         XCTAssertTrue(book.text.contains("—"))
         XCTAssertFalse(book.text.contains("\u{00a0}"))
         XCTAssertTrue(book.text.contains(" "))
+    }
+    func testTXTChapterOffsetsWithSupplementaryCharacters() {
+        let text = "开头👨‍👩‍👧‍👦𠮷\n第一章 春天\n正文。\n第１２回 秋天\n结尾。"
+        let chapters = BookDocumentLoader.txtChapters(text)
+        XCTAssertEqual(chapters.map(\.title), ["第一章 春天", "第１２回 秋天"])
+        for chapter in chapters {
+            XCTAssertTrue((text as NSString).substring(from: chapter.offset).hasPrefix(chapter.title))
+        }
+    }
+    func testFlowOffsetsMatchUTF16AndPreserveText() {
+        let text = String(repeating: "𠮷👨‍👩‍👧‍👦春天。\n", count: 500)
+        let pages = BookPagination.pages(text, fontSize: 19)
+        var offset = 0
+        for page in pages {
+            XCTAssertEqual(page.offset, offset)
+            XCTAssertEqual((text as NSString).substring(with: NSRange(location: offset, length: page.text.utf16.count)), page.text)
+            offset += page.text.utf16.count
+        }
+        XCTAssertEqual(offset, text.utf16.count)
     }
     func testBrokenEPUBFailsInsteadOfImportingEmptyBook() {
         XCTAssertThrowsError(try BookDocumentLoader.load(fixture("broken.epub")))
@@ -45,7 +64,7 @@ final class BookDocumentTests: XCTestCase {
         let offset = small[3].offset
         let resumed = BookPagination.pageIndex(for: offset, in: large)
         XCTAssertLessThanOrEqual(large[resumed].offset, offset)
-        XCTAssertGreaterThan(large[resumed].offset + large[resumed].text.count, offset)
+        XCTAssertGreaterThan(large[resumed].offset + large[resumed].text.utf16.count, offset)
         XCTAssertTrue(BookPagination.pages("", fontSize: 19).isEmpty)
     }
 }
@@ -67,7 +86,7 @@ extension BookDocumentTests {
                     let rect = CGRect(x: 0, y: 0, width: size.width - 48, height: size.height - 40)
                     let frame = ScreenPagination.frame(ScreenPagination.attributed(page.text, fontSize: font, lineSpacing: 8), rect: rect)
                     XCTAssertEqual(CTFrameGetVisibleStringRange(frame).length, (page.text as NSString).length)
-                    offset += page.text.count
+                    offset += page.text.utf16.count
                 }
             }
         }

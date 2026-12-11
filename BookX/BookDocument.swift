@@ -46,7 +46,19 @@ enum BookDocumentLoader {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw BookReadError.invalid("正文为空或无法识别文字编码。")
         }
-        return BookDocument(text: text.replacingOccurrences(of: "\r\n", with: "\n"))
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        return BookDocument(text: normalized, chapters: txtChapters(normalized))
+    }
+
+    /// Use the same UTF-16 offsets as Core Text and NSString, including supplementary characters.
+    static func txtChapters(_ text: String) -> [BookChapter] {
+        let source = text as NSString
+        let pattern = #"(?m)^[\t \x{3000}]*(?:第[零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟0-9０-９]{1,12}[章节卷回部篇](?:[^\n]{0,80})|(?:序章|楔子|序言|前言|尾声|后记|番外)(?:[\t \x{3000}：:][^\n]{0,80})?)[\t \x{3000}]*$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return expression.matches(in: text, range: NSRange(location: 0, length: source.length)).map { match in
+            BookChapter(title: source.substring(with: match.range).trimmingCharacters(in: .whitespacesAndNewlines),
+                        offset: match.range.location)
+        }
     }
 
     private static let normalizationRules: [(NSRegularExpression, String)] = [
@@ -167,7 +179,7 @@ enum BookDocumentLoader {
                 if !sections.isEmpty { characterOffset += 2 }
                 chapters.append(BookChapter(title: heading.isEmpty ? fallback : String(heading.prefix(80)), offset: characterOffset))
                 sections.append(text)
-                characterOffset += text.count
+                characterOffset += text.utf16.count
             }
         }
         guard !sections.isEmpty else {
@@ -279,7 +291,7 @@ enum BookPagination {
             }
             let page = String(text[start..<end])
             result.append(ReadingPage(offset: offset, text: page))
-            offset += page.count
+            offset += page.utf16.count
             start = end
         }
         return result
@@ -370,7 +382,7 @@ enum BookDocumentStore {
     }
     private static func write(_ document: BookDocument, to target: URL,
                               source: String, size: Int, modified: Date?) {
-        let meta = Metadata(version: 2, source: source, size: size, modified: modified,
+        let meta = Metadata(version: 3, source: source, size: size, modified: modified,
                             title: document.title, author: document.author,
                             chapters: document.chapters)
         let textURL = target.appendingPathExtension("txt")
@@ -390,7 +402,7 @@ enum BookDocumentStore {
         let target = cacheURL(for: url, directory: directory)
         if let data = try? Data(contentsOf: target, options: .mappedIfSafe) {
             if let meta = try? PropertyListDecoder().decode(Metadata.self, from: data),
-               meta.version == 2, meta.source == source, meta.size == size,
+               meta.version == 3, meta.source == source, meta.size == size,
                meta.modified == modified,
                let body = try? Data(contentsOf: target.appendingPathExtension("txt"),
                                     options: .mappedIfSafe),
@@ -398,13 +410,8 @@ enum BookDocumentStore {
                 return BookDocument(title: meta.title, author: meta.author,
                                     text: text, chapters: meta.chapters)
             }
-            // Transparently migrate already-imported books from the old single-blob cache.
-            if let legacy = try? PropertyListDecoder().decode(LegacyEntry.self, from: data),
-               legacy.version == 1, legacy.source == source, legacy.size == size,
-               legacy.modified == modified {
-                write(legacy.document, to: target, source: source, size: size, modified: modified)
-                return legacy.document
-            }
+            // Older offsets are not comparable; rebuild this disposable cache from the original.
+
         }
         let document = try BookDocumentLoader.load(url)
         write(document, to: target, source: source, size: size, modified: modified)
@@ -442,14 +449,14 @@ enum BookPageStore {
         guard let signature = try? signature(source),
               let data = try? Data(contentsOf: url(for: source, key: key)),
               let entry = try? PropertyListDecoder().decode(Entry.self, from: data),
-              entry.version == 1, entry.sourceSize == signature.0,
+              entry.version == 2, entry.sourceSize == signature.0,
               entry.modified == signature.1, entry.layoutKey == key,
               !entry.pages.isEmpty else { return nil }
         return entry.pages
     }
     static func save(_ pages: [ReadingPage], source: URL, key: String) {
         guard let signature = try? signature(source) else { return }
-        let entry = Entry(version: 1, sourceSize: signature.0, modified: signature.1,
+        let entry = Entry(version: 2, sourceSize: signature.0, modified: signature.1,
                           layoutKey: key, pages: pages)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary

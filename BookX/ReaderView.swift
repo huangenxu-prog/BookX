@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct ReaderView: View {
     let book: BookItem
@@ -111,7 +112,9 @@ struct ReaderView: View {
         .onChange(of: currentPage) { _, _ in
             savePosition()
             if listening && pages.indices.contains(currentPage) {
+                let paused = speech.isPaused
                 speech.play(pages[currentPage].text, page: currentPage)
+                if paused { speech.togglePause() }
             }
         }
         .onChange(of: speech.finishedPage) { _, page in
@@ -169,7 +172,7 @@ struct ReaderView: View {
                 Menu {
                     Button { showContents = true } label: {
                         Label("目录", systemImage: "list.bullet")
-                    }.disabled(!loaded)
+                    }.disabled(!loaded || isPreviewPagination)
                     Button { settings = true } label: {
                         Label("排版", systemImage: "textformat.size")
                     }
@@ -183,8 +186,30 @@ struct ReaderView: View {
                     } else {
                         Button { toggleListening() } label: {
                             Label("听书", systemImage: "headphones")
-                        }.disabled(!loaded)
+                        }.disabled(!loaded || isPreviewPagination)
                     }
+                    Menu {
+                        Button { speech.voiceID = "" } label: {
+                            if speech.voiceID.isEmpty { Label("自动（高质量优先）", systemImage: "checkmark") }
+                            else { Text("自动（高质量优先）") }
+                        }
+                        ForEach(speech.voices, id: \.identifier) { voice in
+                            Button { speech.voiceID = voice.identifier } label: {
+                                let title = voice.name + " · " + (voice.quality.rawValue > 1 ? "增强音质" : "标准")
+                                if speech.voiceID == voice.identifier { Label(title, systemImage: "checkmark") }
+                                else { Text(title) }
+                            }
+                        }
+                    } label: { Label("朗读音色（下页生效）", systemImage: "waveform") }
+                    Menu {
+                        ForEach([Float(0.40), Float(0.50), Float(0.60)], id: \.self) { rate in
+                            Button { speech.rate = rate } label: {
+                                let title = rate < 0.50 ? "慢速" : rate > 0.50 ? "快速" : "标准"
+                                if speech.rate == rate { Label(title, systemImage: "checkmark") }
+                                else { Text(title) }
+                            }
+                        }
+                    } label: { Label("朗读语速（下页生效）", systemImage: "speedometer") }
                 } label: {
                     Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44)
                 }
@@ -196,7 +221,7 @@ struct ReaderView: View {
         if listening {
             speech.stop()
             listening = false
-        } else if loaded && pages.indices.contains(currentPage) {
+        } else if loaded && !isPreviewPagination && pages.indices.contains(currentPage) {
             listening = true
             speech.play(pages[currentPage].text, page: currentPage)
         }
@@ -218,7 +243,7 @@ struct ReaderView: View {
     private func savePosition() {
         guard loaded, errorMessage == nil, pages.indices.contains(currentPage) else { return }
         let absoluteOffset = pages[currentPage].offset
-        let fraction = document.map { Double(absoluteOffset) / Double(max(1, $0.text.count)) }
+        let fraction = document.map { Double(absoluteOffset) / Double(max(1, $0.text.utf16.count)) }
             ?? Double(currentPage) / Double(max(1, pages.count - 1))
         library.updateProgress(book.id, fraction, offset: absoluteOffset)
     }
@@ -243,6 +268,7 @@ struct ReaderView: View {
         do {
             let cached = document ?? library.cachedDocument(for: book.id)
             if let cached, let ready = library.cachedPages(for: book.id, key: layoutKey) {
+                isPreviewPagination = false
                 install(cached, pages: ready)
                 return
             }
@@ -306,7 +332,8 @@ struct ReaderView: View {
                     let position = pages.indices.contains(currentPage) ? pages[currentPage].offset : (savedOffset ?? 0)
                     library.cachePages(full, for: book.id, key: layoutKey)
                     pages = full
-                    currentPage = BookPagination.pageIndex(for: position, in: full)
+                    let restored = BookPagination.pageIndex(for: position, in: full)
+                    move(to: restored)
                     isPreviewPagination = false
                 }
             }
