@@ -16,7 +16,7 @@ struct ReaderView: View {
     @State private var document: BookDocument?
     @State private var chapterList: [BookChapter] = []
     @StateObject private var speech = BookSpeech()
-    @State private var listening = false
+    private var listening: Bool { speech.isSessionActive }
     @State private var paginationTask: Task<Void, Never>?
     @State private var paginationGeneration = UUID()
     @State private var isPreviewPagination = false
@@ -111,23 +111,24 @@ struct ReaderView: View {
         .preferredColorScheme(library.paper == 3 ? .dark : .light)
         .onChange(of: currentPage) { _, _ in
             savePosition()
-            if listening && pages.indices.contains(currentPage) {
-                let paused = speech.isPaused
-                speech.play(pages[currentPage].text, page: currentPage)
-                if paused { speech.togglePause() }
-            }
+            if listening && scenePhase == .active { speech.seek(to: currentPage) }
         }
-        .onChange(of: speech.finishedPage) { _, page in
-            guard listening, let page, page == currentPage else { return }
-            if pages.indices.contains(page + 1) {
-                move(to: page + 1)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                if let page = speech.activePage { move(to: page) }
             } else {
-                listening = false
-                speech.stop()
+                speech.flushBookmark()
+                savePosition()
+                library.save()
             }
         }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { savePosition(); library.save() } }
-        .onDisappear { paginationTask?.cancel(); paginationGeneration = UUID(); savePosition(); library.save(); speech.stop(); listening = false }
+        .onDisappear {
+            paginationTask?.cancel()
+            paginationGeneration = UUID()
+            savePosition()
+            library.save()
+            speech.stop()
+        }
         .sheet(isPresented: $showContents) {
             NavigationStack {
                 Group {
@@ -183,10 +184,24 @@ struct ReaderView: View {
                         Button { toggleListening() } label: {
                             Label("停止听书", systemImage: "stop.fill")
                         }
+                        Menu {
+                            ForEach([0, 15, 30, 60], id: \.self) { minutes in
+                                Button { speech.setSleep(minutes: minutes) } label: {
+                                    let title = minutes == 0 ? "关闭" : "\(minutes) 分钟"
+                                    if speech.sleepMinutes == minutes { Label(title, systemImage: "checkmark") }
+                                    else { Text(title) }
+                                }
+                            }
+                        } label: { Label("睡眠定时", systemImage: "moon.zzz") }
                     } else {
                         Button { toggleListening() } label: {
                             Label("听书", systemImage: "headphones")
                         }.disabled(!loaded || isPreviewPagination)
+                        if BookSpeech.bookmark(for: book.id) != nil {
+                            Button { startListening(resume: true) } label: {
+                                Label("继续上次听书", systemImage: "clock.arrow.circlepath")
+                            }.disabled(!loaded || isPreviewPagination)
+                        }
                     }
                     Menu {
                         Button { speech.voiceID = "" } label: {
@@ -218,12 +233,18 @@ struct ReaderView: View {
     }
 
     private func toggleListening() {
-        if listening {
-            speech.stop()
-            listening = false
-        } else if loaded && !isPreviewPagination && pages.indices.contains(currentPage) {
-            listening = true
-            speech.play(pages[currentPage].text, page: currentPage)
+        if listening { speech.stop() }
+        else { startListening(resume: false) }
+    }
+
+    private func startListening(resume: Bool) {
+        guard loaded, !isPreviewPagination, pages.indices.contains(currentPage) else { return }
+        let offset = resume ? BookSpeech.bookmark(for: book.id) : nil
+        let page = offset.map { BookPagination.pageIndex(for: $0, in: pages) } ?? currentPage
+        speech.start(pages: pages, at: page, bookID: book.id, title: book.title,
+                     author: book.author, resumeOffset: offset) { index in
+            move(to: index)
+            savePosition()
         }
     }
 
@@ -253,7 +274,6 @@ struct ReaderView: View {
         paginationTask = nil
         paginationGeneration = UUID()
         speech.stop()
-        listening = false
         savePosition()
         loaded = false
         errorMessage = nil

@@ -41,6 +41,14 @@ final class BookDocumentTests: XCTestCase {
             XCTAssertTrue((text as NSString).substring(from: chapter.offset).hasPrefix(chapter.title))
         }
     }
+    func testSpeechBookmarkClampsToGraphemeBoundary() {
+        let page = ReadingPage(offset: 100, text: "甲𠮷👨‍👩‍👧‍👦乙")
+        XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: nil), 0)
+        XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: 99), 0)
+        XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: 102), 1)
+        XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: 105), 3)
+        XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: 100 + page.text.utf16.count), 0)
+    }
     func testFlowOffsetsMatchUTF16AndPreserveText() {
         let text = String(repeating: "𠮷👨‍👩‍👧‍👦春天。\n", count: 500)
         let pages = BookPagination.pages(text, fontSize: 19)

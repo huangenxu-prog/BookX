@@ -151,6 +151,7 @@ final class BookLibrary: ObservableObject {
             BookDocumentStore.remove(url)
             BookPageStore.remove(url)
             EPUBResourceStore.remove(url)
+            BookSpeech.clearBookmark(for: book.id)
             books.removeAll { $0.id == book.id }
             if documentCache?.id == book.id { clearDocumentCache() }
             save()

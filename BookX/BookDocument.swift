@@ -275,6 +275,17 @@ struct ReadingPage: Codable, Sendable {
     let text: String
 }
 
+/// Converts an absolute UTF-16 bookmark to a valid local grapheme boundary.
+enum SpeechPosition {
+    static func localOffset(in page: ReadingPage, absolute: Int?) -> Int {
+        let length = page.text.utf16.count
+        guard let absolute, absolute >= page.offset,
+              absolute - page.offset < length else { return 0 }
+        let local = absolute - page.offset
+        return (page.text as NSString).rangeOfComposedCharacterSequence(at: local).location
+    }
+}
+
 enum BookPagination {
     static func pages(_ text: String, fontSize: Double) -> [ReadingPage] {
         let length = max(250, Int(800 * 19 / fontSize))
