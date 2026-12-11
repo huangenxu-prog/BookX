@@ -277,6 +277,24 @@ struct ReadingPage: Codable, Sendable {
 
 /// Converts an absolute UTF-16 bookmark to a valid local grapheme boundary.
 enum SpeechPosition {
+    /// Page-local UTF-16 sentence ranges. Delimiters remain with the preceding sentence.
+    static func sentences(in text: String) -> [NSRange] {
+        let source = text as NSString
+        let pattern = #"[^\n。！？!?]+[。！？!?]*|[。！？!?]+"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return expression.matches(in: text, range: NSRange(location: 0, length: source.length))
+            .map(\.range)
+    }
+
+    static func highlightRange(in page: ReadingPage, absolute: NSRange?) -> NSRange? {
+        guard let absolute else { return nil }
+        let bounds = NSRange(location: page.offset, length: page.text.utf16.count)
+        let overlap = NSIntersectionRange(bounds, absolute)
+        guard overlap.length > 0 else { return nil }
+        let local = NSRange(location: overlap.location - page.offset, length: overlap.length)
+        return (page.text as NSString).rangeOfComposedCharacterSequences(for: local)
+    }
+
     static func localOffset(in page: ReadingPage, absolute: Int?) -> Int {
         let length = page.text.utf16.count
         guard let absolute, absolute >= page.offset,

@@ -49,6 +49,44 @@ final class BookDocumentTests: XCTestCase {
         XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: 105), 3)
         XCTAssertEqual(SpeechPosition.localOffset(in: page, absolute: 100 + page.text.utf16.count), 0)
     }
+    func testSpeechSentenceRangesAndPageIntersection() throws {
+        let page = ReadingPage(offset: 100, text: "甲𠮷。乙👨‍👩‍👧‍👦！\n尾声")
+        let source = page.text as NSString
+        let ranges = SpeechPosition.sentences(in: page.text)
+        XCTAssertEqual(ranges.map { source.substring(with: $0) }, ["甲𠮷。", "乙👨‍👩‍👧‍👦！", "尾声"])
+        let second = ranges[1]
+        let absolute = NSRange(location: page.offset + second.location, length: second.length)
+        XCTAssertEqual(SpeechPosition.highlightRange(in: page, absolute: absolute), second)
+        XCTAssertNil(SpeechPosition.highlightRange(in: page, absolute: NSRange(location: 0, length: 10)))
+        XCTAssertEqual(SpeechPosition.highlightRange(in: page, absolute: NSRange(location: 102, length: 1)),
+                       NSRange(location: 1, length: 2))
+    }
+
+    func testLibrarySnapshotRotationAndCorruptionRecovery() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let empty = try LibrarySnapshotStore.load([Int].self, folder: root)
+        XCTAssertNil(empty.value)
+        for index in 1...4 {
+            let data = try JSONEncoder().encode([index])
+            try LibrarySnapshotStore.writePrimary(data, folder: root)
+            try LibrarySnapshotStore.snapshot(data, folder: root, force: true,
+                                              now: Date(timeIntervalSince1970: Double(index)))
+        }
+        let backups = try LibrarySnapshotStore.snapshots(root)
+        XCTAssertEqual(backups.count, 3)
+        XCTAssertEqual(try LibrarySnapshotStore.load([Int].self, folder: root).value, [4])
+        try Data("broken".utf8).write(to: LibrarySnapshotStore.primary(root))
+        let recovered = try LibrarySnapshotStore.load([Int].self, folder: root)
+        XCTAssertTrue(recovered.recovered)
+        XCTAssertEqual(recovered.value, [4])
+        try Data("broken".utf8).write(to: backups[0])
+        XCTAssertEqual(try LibrarySnapshotStore.load([Int].self, folder: root).value, [3])
+        for file in backups { try Data("broken".utf8).write(to: file) }
+        XCTAssertThrowsError(try LibrarySnapshotStore.load([Int].self, folder: root))
+    }
+
     func testFlowOffsetsMatchUTF16AndPreserveText() {
         let text = String(repeating: "𠮷👨‍👩‍👧‍👦春天。\n", count: 500)
         let pages = BookPagination.pages(text, fontSize: 19)

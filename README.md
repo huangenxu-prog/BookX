@@ -22,3 +22,5 @@ GitHub Actions 自动运行核心测试及 iPhone 模拟器 UI 测试。测试�
 ## 依赖
 
 EPUB ZIP 读取使用 [ZIPFoundation 0.9.19](https://github.com/weichsel/ZIPFoundation)（MIT License）。
+
+朗读时在现有正文中以绿色标出当前句（原排版不变）。书库元数据在导入、删除及间隔保存时最多保留三份本地快照；主记录损坏时尝试恢复，不备份原始书籍文件，也不替代设备级备份。

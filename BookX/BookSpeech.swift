@@ -3,6 +3,16 @@ import AVFoundation
 import Combine
 import MediaPlayer
 
+/// Kept separate from BookSpeech's session state so sentence changes only
+/// invalidate visible page text, not the library or reader navigation.
+@MainActor
+final class SpeechHighlight: ObservableObject {
+    @Published private(set) var range: NSRange?
+    func update(_ value: NSRange?) {
+        if range != value { range = value }
+    }
+}
+
 /// Owns a reading session independently of SwiftUI rendering. The page array is
 /// immutable for a session and shares storage with the reader.
 @MainActor
@@ -11,6 +21,8 @@ final class BookSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     @Published private(set) var isPaused = false
     @Published private(set) var activePage: Int?
     @Published private(set) var sleepMinutes = 0
+    let highlight = SpeechHighlight()
+    private var sentenceRanges: [NSRange] = []
     @Published var rate: Float = UserDefaults.standard.object(forKey: "bookSpeechRate") == nil
         ? AVSpeechUtteranceDefaultSpeechRate
         : min(0.65, max(0.35, UserDefaults.standard.float(forKey: "bookSpeechRate"))) {
@@ -91,6 +103,8 @@ final class BookSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         if expired { stop(); return }
         // Invalidate before stopping so late cancellation callbacks cannot affect the next page.
         activeUtterance = nil
+        highlight.update(nil)
+        sentenceRanges = []
         synthesizer.stopSpeaking(at: .immediate)
         var index = page
         var requested = offset
@@ -100,6 +114,9 @@ final class BookSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             let suffix = (entry.text as NSString).substring(from: local)
             if !suffix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 activePage = index
+                sentenceRanges = SpeechPosition.sentences(in: entry.text).map {
+                    NSRange(location: entry.offset + $0.location, length: $0.length)
+                }
                 spokenOffset = entry.offset + local
                 utteranceOffset = spokenOffset
                 isPaused = paused
@@ -177,6 +194,8 @@ final class BookSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         isSessionActive = false
         isPaused = false
         activePage = nil
+        highlight.update(nil)
+        sentenceRanges = []
         synthesizer.stopSpeaking(at: .immediate)
         setSleep(minutes: 0)
         onPage = nil
@@ -240,6 +259,9 @@ final class BookSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         Task { @MainActor in
             guard self.isSessionActive, self.activeUtterance === utterance else { return }
             self.spokenOffset = self.utteranceOffset + characterRange.location
+            self.highlight.update(self.sentenceRanges.first {
+                NSLocationInRange(self.spokenOffset, $0)
+            })
             self.persist()
             if self.expired { self.stop() }
         }
@@ -250,8 +272,14 @@ final class BookSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             guard self.isSessionActive, self.activeUtterance === utterance,
                   let page = self.activePage else { return }
             self.activeUtterance = nil
-            self.spokenOffset = self.pages[page].offset + self.pages[page].text.utf16.count
-            self.begin(at: page + 1, offset: nil, paused: self.isPaused)
+            // At the end keep the last spoken position rather than a one-past-end
+            // bookmark that would incorrectly resume at the start of the last page.
+            if self.pages.indices.contains(page + 1) {
+                self.spokenOffset = self.pages[page].offset + self.pages[page].text.utf16.count
+                self.begin(at: page + 1, offset: nil, paused: self.isPaused)
+            } else {
+                self.stop()
+            }
         }
     }
 

@@ -41,13 +41,18 @@ jobs:
           cp -R DeviceBuild/Build/Products/Release-iphoneos/BookX.app package/Payload/
           test -f package/Payload/BookX.app/BookX
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' package/Payload/BookX.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' package/Payload/BookX.app/Info.plist | grep -q audio
           lipo -info package/Payload/BookX.app/BookX
           cd package
           zip -qr ../BookX-1.0-unsigned.ipa Payload
+          cd ..
+          shasum -a 256 BookX-1.0-unsigned.ipa > BookX-1.0-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: BookX-1.0-unsigned
-          path: BookX-1.0-unsigned.ipa
+          path: |
+            BookX-1.0-unsigned.ipa
+            BookX-1.0-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         if: always()
         with:

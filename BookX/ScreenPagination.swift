@@ -64,11 +64,58 @@ enum ScreenPagination {
 #if canImport(UIKit)
 import SwiftUI
 
+/// Only the page content observes the sentence highlight.
+struct SpeechScreenPage: View {
+    let page: ReadingPage
+    let fontSize: Double
+    let lineSpacing: Double
+    let ink: Color
+    @ObservedObject var highlight: SpeechHighlight
+
+    var body: some View {
+        ScreenPageView(text: page.text, fontSize: fontSize, lineSpacing: lineSpacing, ink: ink,
+                       highlightRange: SpeechPosition.highlightRange(in: page, absolute: highlight.range))
+    }
+}
+
+struct SpeechFlowPage: View {
+    let page: ReadingPage
+    let fontSize: Double
+    let lineSpacing: Double
+    let ink: Color
+    @ObservedObject var highlight: SpeechHighlight
+
+    private var content: Text {
+        let source = page.text as NSString
+        guard let range = SpeechPosition.highlightRange(in: page, absolute: highlight.range) else {
+            return Text(page.text)
+        }
+        return Text(source.substring(to: range.location))
+            + Text(source.substring(with: range)).foregroundColor(speechInk(ink))
+            + Text(source.substring(from: NSMaxRange(range)))
+    }
+
+    var body: some View {
+        content
+            .font(.system(size: fontSize))
+            .lineSpacing(lineSpacing)
+            .foregroundStyle(ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+    }
+}
+
+private func speechInk(_ ink: Color) -> Color {
+    ink == .white ? Color(red: 0.51, green: 0.85, blue: 0.58)
+                  : Color(red: 0.10, green: 0.39, blue: 0.23)
+}
+
 struct ScreenPageView: UIViewRepresentable {
     let text: String
     let fontSize: Double
     let lineSpacing: Double
     let ink: Color
+    var highlightRange: NSRange? = nil
 
     func makeUIView(context: Context) -> PageCanvas {
         let view = PageCanvas()
@@ -82,6 +129,11 @@ struct ScreenPageView: UIViewRepresentable {
             ScreenPagination.attributed(text, fontSize: fontSize, lineSpacing: lineSpacing))
         value.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
                            value: UIColor(ink).cgColor, range: NSRange(location: 0, length: value.length))
+        if let range = highlightRange, range.location >= 0, NSMaxRange(range) <= value.length {
+            value.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
+                               value: UIColor(speechInk(ink)).cgColor, range: range)
+        }
+        guard !view.content.isEqual(to: value) else { return }
         view.content = value
         view.accessibilityLabel = text
         view.setNeedsDisplay()

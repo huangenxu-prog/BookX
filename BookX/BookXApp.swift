@@ -39,6 +39,7 @@ final class BookLibrary: ObservableObject {
     @Published var paper: Int = 1
     @Published var pageMode: Int = 0
     private var progressSaveTask: Task<Void, Never>?
+    private var libraryReadFailed = false
     // Keep only the most recently parsed book. Strings/arrays share value storage.
     private var documentCache: (id: UUID, document: BookDocument)?
     private var paginationCache: (id: UUID, key: String, pages: [ReadingPage])?
@@ -89,8 +90,22 @@ final class BookLibrary: ObservableObject {
     }
     #endif
     func load() {
-        if let data = try? Data(contentsOf: folder.appendingPathComponent("library.json")),
-           let items = try? JSONDecoder().decode([BookItem].self, from: data) { books = items }
+        do {
+            let result = try LibrarySnapshotStore.load([BookItem].self, folder: folder)
+            if let items = result.value {
+                if result.recovered {
+                    // Do not revive books that were intentionally deleted after the snapshot.
+                    books = items.filter { fm.fileExists(atPath: fileURL($0).path) }
+                    try LibrarySnapshotStore.writePrimary(JSONEncoder().encode(books), folder: folder)
+                    importError = "书库记录已从本地备份恢复，近期阅读进度可能有少量回退。"
+                } else {
+                    books = items
+                }
+            }
+        } catch {
+            libraryReadFailed = true
+            importError = "无法读取书库：\(error.localizedDescription)"
+        }
         fontSize = UserDefaults.standard.double(forKey: "fontSize") == 0 ? 19 : UserDefaults.standard.double(forKey: "fontSize")
         lineSpacing = UserDefaults.standard.object(forKey: "lineSpacing") == nil ? 8 : UserDefaults.standard.double(forKey: "lineSpacing")
         paper = UserDefaults.standard.object(forKey: "paper") == nil ? 1 : UserDefaults.standard.integer(forKey: "paper")
@@ -99,12 +114,15 @@ final class BookLibrary: ObservableObject {
         if pageMode == 2 { pageMode = 1 }
         if ![0, 1, 3].contains(pageMode) { pageMode = 0 }
     }
-    func save() {
+    func save(forceSnapshot: Bool = false) {
+        guard !libraryReadFailed else { return }
         progressSaveTask?.cancel()
         progressSaveTask = nil
         do {
             let data = try JSONEncoder().encode(books)
-            try data.write(to: folder.appendingPathComponent("library.json"), options: .atomic)
+            try LibrarySnapshotStore.writePrimary(data, folder: folder)
+            do { try LibrarySnapshotStore.snapshot(data, folder: folder, force: forceSnapshot) }
+            catch { importError = "书库已保存，但本地备份失败：\(error.localizedDescription)" }
         } catch {
             importError = "无法保存书库或阅读进度：\(error.localizedDescription)"
         }
@@ -114,7 +132,7 @@ final class BookLibrary: ObservableObject {
         UserDefaults.standard.set(pageMode, forKey: "pageMode")
     }
     func importFiles(_ urls: [URL]) async {
-        guard !importing else { return }
+        guard !libraryReadFailed, !importing else { return }
         importing = true
         defer { importing = false }
         var failures: [String] = []
@@ -141,10 +159,11 @@ final class BookLibrary: ObservableObject {
                 }
             } catch { failures.append("\(url.lastPathComponent)：\(error.localizedDescription)") }
         }
-        save()
+        save(forceSnapshot: true)
         if !failures.isEmpty { importError = failures.joined(separator: "\n") }
     }
     func delete(_ book: BookItem) {
+        guard !libraryReadFailed else { return }
         do {
             let url = fileURL(book)
             if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
@@ -154,13 +173,13 @@ final class BookLibrary: ObservableObject {
             BookSpeech.clearBookmark(for: book.id)
             books.removeAll { $0.id == book.id }
             if documentCache?.id == book.id { clearDocumentCache() }
-            save()
+            save(forceSnapshot: true)
         } catch { importError = "删除失败：\(error.localizedDescription)" }
     }
     func removeFromShelf(_ book: BookItem) {
         guard let index = books.firstIndex(where: { $0.id == book.id }) else { return }
         books[index].hiddenFromShelf = true
-        save()
+        save(forceSnapshot: true)
     }
     func fileURL(_ book: BookItem) -> URL { folder.appendingPathComponent(book.filename) }
     func updateProgress(_ id: UUID, _ value: Double, offset: Int) {

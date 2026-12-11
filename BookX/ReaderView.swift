@@ -59,13 +59,13 @@ struct ReaderView: View {
                     ProgressView("正在打开书籍").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if library.pageMode == 0 {
-                CurlPageView(pages: pages, currentPage: $currentPage, fontSize: library.fontSize, lineSpacing: library.lineSpacing, ink: ink, background: bg, header: AnyView(readerHeader), topInset: curlTopInset, bottomInset: curlBottomInset)
+                CurlPageView(pages: pages, currentPage: $currentPage, fontSize: library.fontSize, lineSpacing: library.lineSpacing, ink: ink, background: bg, header: AnyView(readerHeader), topInset: curlTopInset, bottomInset: curlBottomInset, highlight: speech.highlight)
                     .id("curl-\(library.paper)-\(library.fontSize)-\(library.lineSpacing)")
                     .clipped()
             } else if library.pageMode == 1 {
                 TabView(selection: $currentPage) {
                     ForEach(pages.indices, id: \.self) { i in
-                        ScreenPageView(text: pages[i].text, fontSize: library.fontSize, lineSpacing: library.lineSpacing, ink: ink).tag(i)
+                        SpeechScreenPage(page: pages[i], fontSize: library.fontSize, lineSpacing: library.lineSpacing, ink: ink, highlight: speech.highlight).tag(i)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
@@ -249,12 +249,8 @@ struct ReaderView: View {
     }
 
     private func pageText(_ index: Int) -> some View {
-        Text(pages[index].text)
-            .font(.system(size: library.fontSize))
-            .lineSpacing(library.lineSpacing)
-            .foregroundStyle(ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
+        SpeechFlowPage(page: pages[index], fontSize: library.fontSize,
+                       lineSpacing: library.lineSpacing, ink: ink, highlight: speech.highlight)
     }
     private func move(to index: Int) {
         let next = max(0, min(pages.count - 1, index))
@@ -372,6 +368,7 @@ struct ReaderView: View {
         } else {
             currentPage = min(pages.count - 1, max(0, Int(saved.progress * Double(max(1, pages.count - 1)))))
         }
+        if library.pageMode == 3 { visiblePage = currentPage }
         loaded = true
         savePosition()
     }

@@ -15,6 +15,7 @@ struct CurlPageView: UIViewControllerRepresentable {
     let header: AnyView
     let topInset: CGFloat
     let bottomInset: CGFloat
+    let highlight: SpeechHighlight
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -87,8 +88,8 @@ struct CurlPageView: UIViewControllerRepresentable {
                     parent.header
                         .padding(.top, parent.topInset)
                         .frame(height: CurlPageView.headerHeight + parent.topInset)
-                    ScreenPageView(text: pages[index].text, fontSize: fontSize,
-                                   lineSpacing: lineSpacing, ink: parent.ink)
+                    SpeechScreenPage(page: pages[index], fontSize: fontSize,
+                                     lineSpacing: lineSpacing, ink: parent.ink, highlight: parent.highlight)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
                     Text("\(index + 1) / \(pages.count)")
