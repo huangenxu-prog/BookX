@@ -93,6 +93,28 @@ final class EPUBOnDemandTests: XCTestCase {
         let actual6 = try await EPUBResourceStore.chapter(url, index: fresh, at: 1)
         XCTAssertEqual(actual6, "")
     }
+    func testOrderedBlockCacheReopensAndRejectsReplacedSource() async throws {
+        let url = try source("nav3.epub")
+        let index = try await EPUBResourceStore.index(url)
+        let expected = try await BookDocumentLoader.epubBlocks(url, resource: index.resources[0])
+        let initial = try await EPUBResourceStore.blocks(url, index: index, at: 0)
+        let reopened = try await EPUBResourceStore.blocks(url, index: index, at: 0)
+        XCTAssertEqual(initial, expected)
+        XCTAssertEqual(reopened, expected)
+        try await withThrowingTaskGroup(of: [EPUBContentBlock].self) { group in
+            for _ in 0..<5 {
+                group.addTask { try await EPUBResourceStore.blocks(url, index: index, at: 0) }
+            }
+            for try await value in group { XCTAssertEqual(value, expected) }
+        }
+        let replacement = try source("lazy.epub")
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.copyItem(at: replacement, to: url)
+        let fresh = try await EPUBResourceStore.index(url)
+        let actual = try await EPUBResourceStore.blocks(url, index: fresh, at: 0)
+        let direct = try await BookDocumentLoader.epubBlocks(url, resource: fresh.resources[0])
+        XCTAssertEqual(actual, direct)
+    }
     func testCancellationPropagatesToBackgroundWorker() async throws {
         let task = Task {
             try await readerWorker {

@@ -104,11 +104,12 @@ final class BookLibrary: ObservableObject {
         UserDefaults.standard.set(paper, forKey: "paper")
         UserDefaults.standard.set(pageMode, forKey: "pageMode")
     }
-    private func fileDigest(_ url: URL) throws -> String {
+    nonisolated private static func fileDigest(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
         while let chunk = try handle.read(upToCount: 1048576), !chunk.isEmpty {
+            try Task.checkCancellation()
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -119,9 +120,18 @@ final class BookLibrary: ObservableObject {
         defer { importing = false }
         var failures: [String] = []
         var knownDigests = Set<String>()
-        for book in books {
-            if let digest = try? fileDigest(fileURL(book)) { knownDigests.insert(digest) }
-        }
+        let existingURLs = books.map { fileURL($0) }
+        do {
+            knownDigests = try await readerWorker(priority: .utility) {
+                var result = Set<String>()
+                for url in existingURLs {
+                    try Task.checkCancellation()
+                    if let digest = try? Self.fileDigest(url) { result.insert(digest) }
+                }
+                try Task.checkCancellation()
+                return result
+            }
+        } catch { return }
         for url in urls {
             if Task.isCancelled { break }
             let accessed = url.startAccessingSecurityScopedResource()
@@ -129,7 +139,7 @@ final class BookLibrary: ObservableObject {
             guard ["txt", "epub", "md", "markdown", "rtf", "html", "htm", "fb2"].contains(url.pathExtension.lowercased()) else { continue }
             let name = UUID().uuidString + "." + url.pathExtension.lowercased()
             do {
-                let digest = try fileDigest(url)
+                let digest = try await readerWorker { try Self.fileDigest(url) }
                 if knownDigests.contains(digest) { continue }
                 try fm.copyItem(at: url, to: folder.appendingPathComponent(name))
                 let localURL = folder.appendingPathComponent(name)

@@ -13,6 +13,20 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Verify frozen BookX interface
+        run: |
+          set -euo pipefail
+          baseline="95138d8afc233f2ea55b1ac2609b36edcc1e68a1"
+          git fetch --depth=1 origin "$baseline"
+          git diff --exit-code "$baseline" HEAD -- BookX/ReaderView.swift BookX/CurlPageView.swift BookX/ScreenPagination.swift BookX/Assets.xcassets BookX/BookX10Spines.zip project.yml
+          git show "$baseline:BookX/BookXApp.swift" > /tmp/BookX-approved.swift
+          python3 - <<'PY'
+          from pathlib import Path
+          marker = "private enum BookXStyle"
+          old = Path("/tmp/BookX-approved.swift").read_text()
+          new = Path("BookX/BookXApp.swift").read_text()
+          assert old[old.index(marker):] == new[new.index(marker):], "Approved UI changed"
+          PY
       - name: Select Xcode 26.2 (iOS 26 SDK)
         run: |
           sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
@@ -79,7 +93,9 @@ jobs:
         run: |
           set -euo pipefail
           archive="BookX/Assets.xcassets/AppIcon.appiconset/BookX_Minimal_Spines_10.zip"
-          git show "origin/main:$archive" > /tmp/BookX_Minimal_Spines_10.zip
+          spine_commit="f6145aa2f4e67421e66ec12be549a01aac784bdf"
+          git fetch --depth=1 origin "$spine_commit"
+          git show "$spine_commit:$archive" > /tmp/BookX_Minimal_Spines_10.zip
           python3 - <<'PY'
           import json, zipfile
           from pathlib import Path
@@ -144,10 +160,14 @@ jobs:
           lipo -info package/Payload/BookX.app/BookX
           cd package
           zip -qr ../BookX-1.0-unsigned.ipa Payload
+          cd ..
+          shasum -a 256 BookX-1.0-unsigned.ipa > BookX-1.0-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: BookX-1.0-unsigned
-          path: BookX-1.0-unsigned.ipa
+          path: |
+            BookX-1.0-unsigned.ipa
+            BookX-1.0-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -46,7 +46,14 @@ enum EPUBReadingEngine {
         }
         // Parse only the requested XHTML resource, keeping its ordered image references.
         // The text pagination remains unchanged until rich pages can render the images.
-        let blocks = (try? await BookDocumentLoader.epubBlocks(source, resource: index.resources[resource])) ?? []
+        let blocks: [EPUBContentBlock]
+        do { blocks = try await EPUBResourceStore.blocks(source, index: index, at: resource) }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            // Keep the existing text fallback for malformed illustration markup.
+            try Task.checkCancellation()
+            blocks = []
+        }
         // Keep a rolling text anchor across adjacent XHTML blocks. An image
         // following a short paragraph must still be anchored to preceding prose,
         // rather than losing the context of the previous block.

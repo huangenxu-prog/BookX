@@ -75,12 +75,23 @@ enum BookDocumentLoader {
         switch ext {
         case "md", "markdown": result = try StructuredTextReader.markdown(normalized)
         case "html", "htm": result = try StructuredTextReader.html(normalized)
-        default: result = BookDocument(text: normalized)
+        default: result = BookDocument(text: normalized, chapters: txtChapters(normalized))
         }
         guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw BookReadError.invalid("文件没有可读取的文字正文。")
         }
         return result
+    }
+
+    /// Recognize standalone Chinese chapter titles without modifying book text.
+    static func txtChapters(_ text: String) -> [BookChapter] {
+        let source = text as NSString
+        let pattern = #"(?m)^[\t \x{3000}]*(?:第[零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟0-9０-９]{1,12}[章节卷回部篇](?:[\t \x{3000}：:、.][^\r\n]{0,80})?|(?:序章|楔子|序言|前言|尾声|后记|番外)(?:[\t \x{3000}：:][^\r\n]{0,80})?)[\t \x{3000}]*\r?$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return expression.matches(in: text, range: NSRange(location: 0, length: source.length)).map {
+            BookChapter(title: source.substring(with: $0.range).trimmingCharacters(in: .whitespacesAndNewlines),
+                        offset: $0.range.location)
+        }
     }
 
     private static let normalizationRules: [(NSRegularExpression, String)] = [
@@ -391,6 +402,11 @@ enum EPUBResourceStore {
     private static func key(_ source: URL) -> String {
         SHA256.hash(data: Data(source.standardizedFileURL.path.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+    private struct BlocksEntry: Codable {
+        let version: Int
+        let identity: String
+        let blocks: [EPUBContentBlock]
+    }
     private struct ChapterEntry: Codable {
         let version: Int
         let identity: String
@@ -442,6 +458,34 @@ enum EPUBResourceStore {
             .appendingPathComponent(key(source), isDirectory: true)
         return root.appendingPathComponent("\(position).plist")
     }
+    /// Cache the ordered XHTML blocks separately from normalized text. Reopening
+    /// a chapter or changing font no longer decompresses its illustration markup again.
+    static func blocks(_ source: URL, index: EPUBResourceIndex, at position: Int) async throws -> [EPUBContentBlock] {
+        guard index.resources.indices.contains(position) else {
+            throw BookReadError.invalid("章节位置超出 EPUB 阅读顺序。")
+        }
+        try Task.checkCancellation()
+        let stamp = try signature(source)
+        let identity = source.standardizedFileURL.path + "|\(stamp.0)|\(stamp.1?.timeIntervalSince1970 ?? 0)|" + index.resources[position].path
+        let target = chapterURL(source, position: position).appendingPathExtension("blocks")
+        if let data = try? Data(contentsOf: target),
+           let cached = try? PropertyListDecoder().decode(BlocksEntry.self, from: data),
+           cached.version == 1, cached.identity == identity {
+            try Task.checkCancellation()
+            return cached.blocks
+        }
+        let result = try await BookDocumentLoader.epubBlocks(source, resource: index.resources[position])
+        try Task.checkCancellation()
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        if let data = try? encoder.encode(BlocksEntry(version: 1, identity: identity, blocks: result)),
+           data.count <= 4 * 1024 * 1024 {
+            try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: target, options: .atomic)
+        }
+        return result
+    }
+
     static func chapter(_ source: URL, index: EPUBResourceIndex, at position: Int) async throws -> String {
         guard index.resources.indices.contains(position) else {
             throw BookReadError.invalid("章节位置超出 EPUB 阅读顺序。")
@@ -498,7 +542,7 @@ enum BookDocumentStore {
     }
     private static func write(_ document: BookDocument, to target: URL,
                               source: String, size: Int, modified: Date?) {
-        let meta = Metadata(version: 4, source: source, size: size, modified: modified,
+        let meta = Metadata(version: URL(fileURLWithPath: source).pathExtension.lowercased() == "txt" ? 5 : 4, source: source, size: size, modified: modified,
                             title: document.title, author: document.author,
                             chapters: document.chapters)
         let textURL = target.appendingPathExtension("txt")
@@ -518,7 +562,7 @@ enum BookDocumentStore {
         let target = cacheURL(for: url, directory: directory)
         if let data = try? Data(contentsOf: target, options: .mappedIfSafe) {
             if let meta = try? PropertyListDecoder().decode(Metadata.self, from: data),
-               meta.version == 4, meta.source == source, meta.size == size,
+               meta.version == (url.pathExtension.lowercased() == "txt" ? 5 : 4), meta.source == source, meta.size == size,
                meta.modified == modified,
                let body = try? Data(contentsOf: target.appendingPathExtension("txt"),
                                     options: .mappedIfSafe),
@@ -528,7 +572,7 @@ enum BookDocumentStore {
             }
             // Transparently migrate already-imported books from the old single-blob cache.
             if let legacy = try? PropertyListDecoder().decode(LegacyEntry.self, from: data),
-               legacy.version == 1, !["md", "markdown", "rtf", "html", "htm"].contains(url.pathExtension.lowercased()),
+               legacy.version == 1, !["txt", "md", "markdown", "rtf", "html", "htm"].contains(url.pathExtension.lowercased()),
                legacy.source == source, legacy.size == size,
                legacy.modified == modified {
                 write(legacy.document, to: target, source: source, size: size, modified: modified)

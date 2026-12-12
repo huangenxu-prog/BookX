@@ -2,8 +2,8 @@ import Foundation
 
 /// EPUB content is not equivalent to plain text. This intermediate representation
 /// retains image placement without changing the existing pagination engine yet.
-struct EPUBContentBlock: Equatable, Sendable {
-    enum Kind: Equatable, Sendable {
+struct EPUBContentBlock: Codable, Equatable, Sendable {
+    enum Kind: Codable, Equatable, Sendable {
         case text(String)
         case image(path: String, alternative: String)
     }
@@ -12,11 +12,14 @@ struct EPUBContentBlock: Equatable, Sendable {
 
 enum EPUBContentParser {
     static func blocks(_ data: Data, chapterPath: String) throws -> [EPUBContentBlock] {
+        try Task.checkCancellation()
         let parser = XMLParser(data: data)
         let delegate = Delegate(chapterPath: chapterPath)
         parser.delegate = delegate
         parser.shouldResolveExternalEntities = false
-        guard parser.parse() else {
+        let succeeded = parser.parse()
+        try Task.checkCancellation()
+        guard succeeded else {
             throw BookReadError.invalid("EPUB XHTML 格式不正确：\(chapterPath)")
         }
         return delegate.result

@@ -12,6 +12,23 @@ final class BookDocumentTests: XCTestCase {
         let utf16 = try await BookDocumentLoader.load(fixture("utf16.txt"))
         XCTAssertTrue(utf16.text.contains("带有字节顺序标记"))
     }
+    func testTXTChapterRecognitionUsesUTF16AndPreservesText() async throws {
+        let text = "开头𠮷👨‍👩‍👧‍👦\n第一章 春天\n第一章不是独立标题。\n第１２回 秋天\n尾声\n正文。"
+        let chapters = BookDocumentLoader.txtChapters(text)
+        XCTAssertEqual(chapters.map(\.title), ["第一章 春天", "第１２回 秋天", "尾声"])
+        for chapter in chapters {
+            XCTAssertTrue((text as NSString).substring(from: chapter.offset).hasPrefix(chapter.title))
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("book.txt")
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let doc = try await BookDocumentStore.load(url, directory: root)
+        let reopened = try await BookDocumentStore.load(url, directory: root)
+        XCTAssertEqual(doc.text, text)
+        XCTAssertEqual(reopened.chapters.map(\.offset), chapters.map(\.offset))
+    }
     func testEPUBMetadataSpineOrderAndEscapedPaths() async throws {
         let book = try await BookDocumentLoader.load(fixture("ordered.epub"))
         XCTAssertEqual(book.title, "测试书")
@@ -22,8 +39,8 @@ final class BookDocumentTests: XCTestCase {
         let second = try XCTUnwrap(book.text.range(of: "第二章"))
         XCTAssertLessThan(first.lowerBound, second.lowerBound)
         XCTAssertEqual(book.chapters.count, 2)
-        XCTAssertEqual(book.chapters[1].offset, book.text.distance(from: book.text.startIndex, to: second.lowerBound))
-        let chapterStart = book.text.index(book.text.startIndex, offsetBy: book.chapters[1].offset)
+        XCTAssertEqual(book.chapters[1].offset, second.lowerBound.utf16Offset(in: book.text))
+        let chapterStart = String.Index(utf16Offset: book.chapters[1].offset, in: book.text)
         XCTAssertTrue(book.text[chapterStart...].hasPrefix("第二章"))
     }
     func testEPUBTypographyDoesNotRequireExternalDTD() async throws {
